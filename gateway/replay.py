@@ -8,6 +8,7 @@ deftere yazılır. Sonda ortalama süreyi ve defterin son durumunu yazar.
 Çalıştırma (iki sunucu da açıkken):
     python gateway/replay.py            # tüm erişimler
     python gateway/replay.py --limit 500
+    python gateway/replay.py --skip 5000      # ilk 5000'i atla, kalanları gönder
 """
 
 import argparse
@@ -25,11 +26,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gateway", default="http://127.0.0.1:8000")
     ap.add_argument("--log", default="http://127.0.0.1:8001")
+    ap.add_argument("--skip", type=int, default=0)
     ap.add_argument("--limit", type=int, default=None)
     args = ap.parse_args()
 
     with open(DATA, encoding="utf-8") as f:
-        events = list(csv.DictReader(f))[: args.limit]
+        events = list(csv.DictReader(f))[args.skip:]
+    events = events[: args.limit]
 
     s = requests.Session()
     times, codes = [], {}
