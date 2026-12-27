@@ -129,3 +129,14 @@ def test_forged_cosignature_is_not_counted(tmp_path):
     real = ws[0].cosign(cp, log.proof)
     fake = dict(real, witness="tanik-2")          # tanık-1'in imzasını tanık-2 gibi göster
     assert not is_witnessed(cp["size"], cp["root"], [real, fake], keys, quorum=2)
+
+
+def test_latest_cosignature_survives_restart(tmp_path):
+    """Tanık yeniden başlatılınca son eş imzasını hâlâ verebilmeli
+    (blokzincire çapalama bu imzayı kullanır)."""
+    log = FakeLogOperator(tmp_path)
+    w = make_witness(tmp_path, "tanik-1", log)
+    log.add(6)
+    cosig = w.cosign(log.checkpoint(), log.proof)
+    w2 = make_witness(tmp_path, "tanik-1", log)
+    assert w2.latest_cosignature == cosig

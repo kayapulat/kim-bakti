@@ -85,9 +85,14 @@ class Witness:
         cosig = {"witness": self.name, "size": size, "root": root,
                  "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         cosig["signature"] = sign(self.key, cosig)
-        self.state = {"size": size, "root": root}
+        # Son eş imza da diske yazılır: tanık yeniden başlatılsa bile kaybolmaz
+        self.state = {"size": size, "root": root, "cosignature": cosig}
         self._save()
         return cosig
+
+    @property
+    def latest_cosignature(self):
+        return (self.state or {}).get("cosignature")
 
 
 # ---------------------------------------------------------------------------

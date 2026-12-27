@@ -29,9 +29,12 @@ KEY_PATH = os.environ.get("WITNESS_KEY", f"keys/{NAME}.key")
 STATE_PATH = os.environ.get("WITNESS_STATE", f"witness_state/{NAME}.json")
 
 app = FastAPI(title=f"KimBaktı tanık: {NAME}")
+
+# Tarayıcıdaki sayfaların (web/) bu sunucuyu okuyabilmesi için (yerel geliştirme)
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 _http = requests.Session()
 _witness = None
-_latest = None
 
 
 def witness() -> Witness:
@@ -56,17 +59,17 @@ def public_key():
 
 @app.post("/update")
 def update():
-    global _latest
     cp = _http.get(f"{LOG_URL}/checkpoint", timeout=5).json()
     try:
-        _latest = witness().cosign(cp, consistency_from_log)
+        return witness().cosign(cp, consistency_from_log)
     except WitnessError as e:
         raise HTTPException(409, {"witness": NAME, "reason": e.reason, "detail": str(e)})
-    return _latest
 
 
 @app.get("/latest")
 def latest():
-    if _latest is None:
-        raise HTTPException(404, "henüz eş imza yok")
-    return _latest
+    """En son eş imza. Diskteki hafızadan okunur, yeniden başlatmada kaybolmaz."""
+    cosig = witness().latest_cosignature
+    if cosig is None:
+        raise HTTPException(404, "henüz eş imza yok: önce python witness/round.py çalıştırın")
+    return cosig

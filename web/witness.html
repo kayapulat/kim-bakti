@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KimBaktı Tanık Paneli</title>
+<!--
+  KimBaktı - Adım 6: MetaMask'lı tanık paneli (DApp)
+
+  Tanık, kendi sunucusunda eş imzaladığı son kontrol noktasını burada görür
+  ve MetaMask ile blokzincirdeki sözleşmeye "onay" (attest) gönderir.
+  Blokzincirdeki çapaları okumak için cüzdan gerekmez; sadece yazmak için gerekir.
+
+  Açmak için kimbakti klasöründe:  python -m http.server 5500
+  Yerel ağ:   http://127.0.0.1:5500/web/witness.html
+  Sepolia:    http://127.0.0.1:5500/web/witness.html?ag=sepolia
+-->
+<style>
+  :root { --bg:#f5f6f4; --card:#fff; --ink:#1c2420; --muted:#5d6862; --line:#dde2de;
+          --accent:#1f6f8b; --ok:#2e7d4f; --bad:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--ink); color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:#c9d2cc; font-size:14px; }
+  header a { color:#fff; } #netSwitch b { color:#fff; }
+  a { color:var(--accent); }
+  main { max-width:960px; margin:0 auto; padding:20px 16px 48px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; }
+  .card h2 { margin:0 0 12px; font-size:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 16px; font-size:15px; cursor:pointer; }
+  button:disabled { background:#9aa7a0; cursor:not-allowed; }
+  code, .mono { font-family:ui-monospace, Consolas, monospace; font-size:13px; word-break:break-all; }
+  .muted { color:var(--muted); font-size:14px; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:99px; font-size:13px; font-weight:600; }
+  .pill.ok { background:#e3f1e8; color:var(--ok); } .pill.bad { background:#f8e4e2; color:var(--bad); }
+  .pill.neutral { background:#e8eef1; color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  dl { display:grid; grid-template-columns:140px 1fr; gap:6px 12px; margin:0; font-size:14px; }
+  dt { color:var(--muted); }
+  #log { white-space:pre-wrap; font-size:13px; min-height:20px; }
+  .conflict td { color:var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>KimBaktı Tanık Paneli</h1>
+  <p>Tanıkların imzaladığı defter köklerini blokzincire yazar ve blokzincirdeki kayıtları gösterir.</p>
+  <p id="netSwitch"></p>
+</header>
+<main>
+
+  <section class="card">
+    <h2>1. Cüzdan</h2>
+    <div class="row">
+      <button id="connect">MetaMask'ı bağla</button>
+      <span id="account" class="muted">Bağlı değil</span>
+      <span id="role"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Tanık sunucusundaki son eş imza</h2>
+    <dl id="cosig"><dt>Durum</dt><dd class="muted">Önce tanık hesabıyla cüzdanı bağlayın.</dd></dl>
+    <div class="row" style="margin-top:14px">
+      <button id="attest" disabled>Blokzincire onayla (MetaMask)</button>
+      <span id="log" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. Blokzincirdeki çapalar</h2>
+    <p class="muted" id="contractInfo">Yükleniyor...</p>
+    <table>
+      <thead><tr><th>#</th><th>Kayıt sayısı</th><th>Merkle kökü</th><th>Zaman</th></tr></thead>
+      <tbody id="anchors"><tr><td colspan="4" class="muted">Henüz çapa yok.</td></tr></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>4. Blokzincir olayları</h2>
+    <table>
+      <thead><tr><th>Blok</th><th>Olay</th><th>Ayrıntı</th></tr></thead>
+      <tbody id="events"><tr><td colspan="3" class="muted">Henüz olay yok.</td></tr></tbody>
+    </table>
+  </section>
+
+</main>
+
+<script src="vendor/ethers.umd.min.js"></script>
+<script>
+// İki ağ desteklenir; adres çubuğundaki ?ag=sepolia ile seçilir.
+const NETWORKS = {
+  localhost: { label: "Yerel ağ (Hardhat)", chainId: 1337, rpc: "http://127.0.0.1:8545",
+               deployment: "../contracts/deployments/localhost.json", explorer: null },
+  sepolia:   { label: "Sepolia test ağı", chainId: 11155111,
+               rpc: "https://ethereum-sepolia-rpc.publicnode.com",
+               deployment: "../contracts/deployments/sepolia.json",
+               explorer: "https://sepolia.etherscan.io" },
+};
+const params = new URLSearchParams(location.search);
+const NETKEY = NETWORKS[params.get("ag")] ? params.get("ag") : "localhost";
+const NET = { ...NETWORKS[NETKEY], rpc: params.get("rpc") || NETWORKS[NETKEY].rpc };
+const RPC_URL = NET.rpc;
+const CHAIN_ID = NET.chainId;
+const LOG_CHUNK = 9000;   // Herkese açık RPC'ler olay sorgusunu blok aralığıyla sınırlar
+const WITNESS_URLS = { "tanik-1": "http://127.0.0.1:8101",
+                       "tanik-2": "http://127.0.0.1:8102",
+                       "tanik-3": "http://127.0.0.1:8103" };
+
+const $ = (id) => document.getElementById(id);
+const short = (h) => h.slice(0, 10) + "…" + h.slice(-6);
+const link = (kind, id, text) => NET.explorer
+  ? `<a href="${NET.explorer}/${kind}/${id}" target="_blank" rel="noopener">${text}</a>` : text;
+$("netSwitch").innerHTML = Object.entries(NETWORKS).map(([k, n]) => k === NETKEY
+  ? `<b>${n.label}</b>` : `<a href="?ag=${k}">${n.label}</a>`).join(" · ");
+let deployment, reader, signer, myWitness = null, latestCosig = null;
+
+// --- Blokzincirden okuma (cüzdansız) -----------------------------------
+async function init() {
+  const res = await fetch(NET.deployment);
+  if (!res.ok) throw new Error(`${NET.deployment} yok: önce deploy.js ile sözleşmeyi bu ağa yükleyin`);
+  deployment = await res.json();
+  const provider = new ethers.JsonRpcProvider(RPC_URL, undefined,
+                                              { staticNetwork: ethers.Network.from(CHAIN_ID) });
+  reader = new ethers.Contract(deployment.address, deployment.abi, provider);
+  $("contractInfo").innerHTML =
+    `${NET.label} · Sözleşme ${link("address", deployment.address, deployment.address)} · ` +
+    `${Object.keys(deployment.witnesses).length} tanık, çapa için en az ${deployment.quorum} onay gerekli`;
+  await refreshChain();
+  provider.on("block", refreshChain);   // Her yeni blokta tabloyu yenile
+}
+
+async function refreshChain() {
+  const n = Number(await reader.anchorCount());
+  const rows = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const a = await reader.getAnchor(i);
+    const t = new Date(Number(a.anchoredAt) * 1000).toLocaleString("tr-TR");
+    rows.push(`<tr><td>${i}</td><td>${a.size}</td><td class="mono">${short(a.root)}</td><td>${t}</td></tr>`);
+  }
+  $("anchors").innerHTML = rows.join("") || `<tr><td colspan="4" class="muted">Henüz çapa yok.</td></tr>`;
+
+  const names = Object.fromEntries(Object.entries(deployment.witnesses).map(([k, v]) => [v.toLowerCase(), k]));
+  // Olayları sözleşmenin yüklendiği bloktan itibaren parça parça sor
+  const last = await reader.runner.getBlockNumber();
+  let evs = [];
+  for (let from = deployment.deployBlock || 0; from <= last; from += LOG_CHUNK)
+    evs = evs.concat(await reader.queryFilter("*", from, Math.min(from + LOG_CHUNK - 1, last)));
+  evs = evs.reverse().slice(0, 30);
+  $("events").innerHTML = evs.map((e) => {
+    const a = e.args;
+    if (e.fragment.name === "Attested")
+      return `<tr><td>${link("tx", e.transactionHash, e.blockNumber)}</td><td>Onay</td><td>${names[a.witness.toLowerCase()] || a.witness}: ` +
+             `boyut ${a.size}, kök <span class="mono">${short(a.root)}</span> (${a.count}. onay)</td></tr>`;
+    if (e.fragment.name === "Anchored")
+      return `<tr><td>${link("tx", e.transactionHash, e.blockNumber)}</td><td><span class="pill ok">Çapalandı</span></td>` +
+             `<td>#${a.index}: boyut ${a.size}</td></tr>`;
+    if (e.fragment.name === "ConflictDetected")
+      return `<tr class="conflict"><td>${link("tx", e.transactionHash, e.blockNumber)}</td><td><span class="pill bad">ÇELİŞKİ</span></td>` +
+             `<td>Boyut ${a.size} için iki farklı kök: <span class="mono">${short(a.firstRoot)}</span> ve ` +
+             `<span class="mono">${short(a.otherRoot)}</span> → split-view kanıtı</td></tr>`;
+    return "";
+  }).join("") || `<tr><td colspan="3" class="muted">Henüz olay yok.</td></tr>`;
+}
+
+// --- MetaMask ile bağlanma ----------------------------------------------
+async function connect() {
+  if (!window.ethereum) { alert("MetaMask bulunamadı. Tarayıcıya MetaMask eklentisini kurun."); return; }
+  const hex = "0x" + CHAIN_ID.toString(16);
+  try {
+    await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
+  } catch (e) {
+    if (e.code === 4902) {   // Ağ MetaMask'ta yoksa ekle
+      await ethereum.request({ method: "wallet_addEthereumChain", params: [{
+        chainId: hex, chainName: NET.label, rpcUrls: [RPC_URL],
+        nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 } }] });
+    } else { throw e; }
+  }
+  const provider = new ethers.BrowserProvider(window.ethereum);
+  signer = await provider.getSigner();
+  const addr = await signer.getAddress();
+  $("account").innerHTML = `<span class="mono">${addr}</span>`;
+
+  myWitness = Object.entries(deployment.witnesses)
+    .find(([, a]) => a.toLowerCase() === addr.toLowerCase())?.[0] || null;
+  $("role").innerHTML = myWitness
+    ? `<span class="pill neutral">${myWitness}</span>`
+    : `<span class="pill bad">Bu hesap tanık değil</span>`;
+  await loadCosig();
+}
+
+async function loadCosig() {
+  latestCosig = null;
+  $("attest").disabled = true;
+  if (!myWitness) {
+    $("cosig").innerHTML = `<dt>Durum</dt><dd class="muted">MetaMask'ta tanık hesaplarından birini seçin.</dd>`;
+    return;
+  }
+  try {
+    const r = await fetch(`${WITNESS_URLS[myWitness]}/latest`);
+    if (!r.ok) throw new Error("henüz eş imza yok");
+    latestCosig = await r.json();
+    $("cosig").innerHTML =
+      `<dt>Tanık</dt><dd>${latestCosig.witness}</dd>` +
+      `<dt>Kayıt sayısı</dt><dd>${latestCosig.size}</dd>` +
+      `<dt>Merkle kökü</dt><dd class="mono">${latestCosig.root}</dd>` +
+      `<dt>İmza zamanı</dt><dd>${latestCosig.timestamp}</dd>`;
+    $("attest").disabled = false;
+  } catch (e) {
+    $("cosig").innerHTML = `<dt>Durum</dt><dd class="muted">${myWitness} sunucusunda eş imza yok. ` +
+                           `Önce <code>python witness/round.py</code> çalıştırın.</dd>`;
+  }
+}
+
+// --- Blokzincire onay gönderme (MetaMask imzalar) ------------------------
+async function attest() {
+  $("attest").disabled = true;
+  $("log").textContent = "MetaMask'ta işlemi onaylayın...";
+  try {
+    const c = new ethers.Contract(deployment.address, deployment.abi, signer);
+    const tx = await c.attest(latestCosig.size, "0x" + latestCosig.root);
+    $("log").innerHTML = `İşlem gönderildi: ${link("tx", tx.hash, short(tx.hash))} · onay bekleniyor` +
+      (NET.explorer ? " (Sepolia'da 10-30 saniye sürer)..." : "...");
+    const rc = await tx.wait();
+    $("log").innerHTML = `<span class="pill ok">Onaylandı</span> blok ${rc.blockNumber}, gas ${rc.gasUsed} · ` +
+      link("tx", tx.hash, NET.explorer ? "Etherscan'de gör" : short(tx.hash));
+    await refreshChain();   // Tabloları hemen güncelle
+  } catch (e) {
+    const reason = e.revert?.name || e.shortMessage || e.message;
+    $("log").innerHTML = `<span class="pill bad">Reddedildi</span> ${reason}`;
+    $("attest").disabled = false;
+  }
+}
+
+$("connect").onclick = () => connect().catch((e) => alert(e.message));
+$("attest").onclick = attest;
+if (window.ethereum) ethereum.on?.("accountsChanged", () => connect());
+init().catch((e) => { $("contractInfo").textContent =
+  "Sözleşme bilgisi okunamadı. Hardhat ağı açık ve sözleşme yüklenmiş mi? (" + e.message + ")"; });
+</script>
+</body>
+</html>

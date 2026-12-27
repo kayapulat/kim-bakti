@@ -29,6 +29,10 @@ LOG_DB = os.environ.get("KIMBAKTI_LOG_DB", "log.db")
 LOG_KEY = os.environ.get("KIMBAKTI_LOG_KEY", "keys/log.key")
 
 app = FastAPI(title="KimBaktı defter sunucusu")
+
+# Tarayıcıdaki sayfaların (web/) bu sunucuyu okuyabilmesi için (yerel geliştirme)
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 ledger = Ledger(LOG_DB)
 key = load_or_create_key(LOG_KEY)
 PUBLIC_KEY = key.verify_key.encode().hex()
