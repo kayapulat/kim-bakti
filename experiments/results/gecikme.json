@@ -1,0 +1,31 @@
+{
+  "n": 2000,
+  "baseline_ms": {
+    "mean": 4.263,
+    "median": 4.093,
+    "p95": 5.373
+  },
+  "kimbakti_ms": {
+    "mean": 20.272,
+    "median": 19.794,
+    "p95": 23.985
+  },
+  "parts_ms": {
+    "ledger_append": {
+      "mean": 9.912,
+      "median": 9.724,
+      "p95": 11.64
+    },
+    "sign": {
+      "mean": 0.089,
+      "median": 0.087,
+      "p95": 0.116
+    },
+    "verify": {
+      "mean": 0.107,
+      "median": 0.103,
+      "p95": 0.126
+    }
+  },
+  "overhead_median_ms": 15.701
+}

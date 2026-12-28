@@ -1,0 +1,11 @@
+{
+  "cores": 12,
+  "space_scanned": 100000000,
+  "seconds": 51.17,
+  "rate_per_sec": 1954315,
+  "recovered": 111,
+  "patients_in_slice": 111,
+  "full_space_estimate_sec": 460.5,
+  "gpu_estimate_sec": 0.045,
+  "hmac_hits_without_key": 0
+}

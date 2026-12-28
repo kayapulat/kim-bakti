@@ -1,0 +1,37 @@
+{
+  "by_label": {
+    "legit": {
+      "total": 9000,
+      "flagged": 0,
+      "rules": {}
+    },
+    "curiosity": {
+      "total": 24,
+      "flagged": 22,
+      "rules": {
+        "ILISKISIZ": 22
+      }
+    },
+    "credential": {
+      "total": 15,
+      "flagged": 15,
+      "rules": {
+        "YABANCI_ADRES": 15
+      }
+    },
+    "bulk": {
+      "total": 300,
+      "flagged": 300,
+      "rules": {
+        "ILISKISIZ": 278,
+        "MESAI_DISI": 300,
+        "TOPLU": 270,
+        "TUZAK": 2
+      }
+    }
+  },
+  "recall": 0.9941002949852508,
+  "precision": 1.0,
+  "false_positives": 0,
+  "legit_total": 9000
+}

@@ -1,0 +1,86 @@
+{
+  "tamper": [
+    {
+      "scenario": "S1",
+      "name": "İzleri sil (300 kayıt)",
+      "size_before": 9339,
+      "size_after": 9039,
+      "central_detected": false,
+      "kimbakti_detected": true,
+      "witness_answers": [
+        "rollback",
+        "rollback",
+        "rollback"
+      ]
+    },
+    {
+      "scenario": "S2",
+      "name": "Sil + 400 sahte kayıtla doldur",
+      "size_before": 9339,
+      "size_after": 9439,
+      "central_detected": false,
+      "kimbakti_detected": true,
+      "witness_answers": [
+        "inconsistent",
+        "inconsistent",
+        "inconsistent"
+      ]
+    },
+    {
+      "scenario": "S3",
+      "name": "Tek kaydı değiştir",
+      "size_before": 9339,
+      "size_after": 9339,
+      "central_detected": false,
+      "kimbakti_detected": true,
+      "witness_answers": [
+        "inconsistent",
+        "inconsistent",
+        "inconsistent"
+      ]
+    },
+    {
+      "scenario": "S4",
+      "name": "Kontrol: dürüst ekleme",
+      "size_before": 9339,
+      "size_after": 9389,
+      "central_detected": false,
+      "kimbakti_detected": false,
+      "witness_answers": [
+        "imzaladı",
+        "imzaladı",
+        "imzaladı"
+      ]
+    }
+  ],
+  "proofs": [
+    {
+      "size": 1000,
+      "inclusion_hashes": 10,
+      "inclusion_verify_us": 10.6,
+      "consistency_hashes": 11,
+      "consistency_verify_us": 15.1
+    },
+    {
+      "size": 10000,
+      "inclusion_hashes": 13.6,
+      "inclusion_verify_us": 17.4,
+      "consistency_hashes": 15,
+      "consistency_verify_us": 22.4
+    },
+    {
+      "size": 100000,
+      "inclusion_hashes": 17,
+      "inclusion_verify_us": 20.9,
+      "consistency_hashes": 18,
+      "consistency_verify_us": 25.8
+    },
+    {
+      "size": 1000000,
+      "inclusion_hashes": 20,
+      "inclusion_verify_us": 22.0,
+      "consistency_hashes": 21,
+      "consistency_verify_us": 25.9
+    }
+  ]
+}

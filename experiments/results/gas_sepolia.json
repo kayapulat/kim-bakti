@@ -1,0 +1,12 @@
+{
+  "network": "sepolia",
+  "address": "0x68F219a58d638d723D91726Dac4b6E80CC9e8e22",
+  "attest_txs": 3,
+  "anchors": 1,
+  "deploy_gas": 4861867,
+  "attest_plain_gas": 252499,
+  "attest_anchoring_gas": 588825,
+  "per_anchor_gas": 1093823,
+  "measured_gas_price_gwei": 0.134359634,
+  "eth_usd": null
+}

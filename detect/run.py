@@ -143,6 +143,15 @@ def evaluate(entries, alerts, secret):
     print(f"  İşaretlenenlerin doğruluk oranı (precision): {bad_hit}/{flagged_n} = {bad_hit / max(flagged_n, 1):.1%}")
     print(f"  Yanlış alarm: meşru {total['legit']} erişimden {hit['legit']} tanesi")
 
+    results = Path(__file__).resolve().parent.parent / "experiments" / "results"
+    results.mkdir(parents=True, exist_ok=True)
+    (results / "tespit.json").write_text(json.dumps({
+        "by_label": {k: {"total": total[k], "flagged": hit[k], "rules": dict(by_rule[k])} for k in total},
+        "recall": bad_hit / max(bad, 1), "precision": bad_hit / max(flagged_n, 1),
+        "false_positives": hit["legit"], "legit_total": total["legit"]}, ensure_ascii=False, indent=2),
+        encoding="utf-8")
+    print(f"  Sonuç: {results / 'tespit.json'}")
+
 
 if __name__ == "__main__":
     main()
