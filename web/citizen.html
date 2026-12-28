@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>KimBaktı · Verilerime kim baktı?</title>
 <!--
   KimBaktı - Adım 8: Vatandaş sayfası
@@ -17,7 +18,7 @@
   Açmak için kim-bakti klasöründe:  python -m http.server 5500
   Sepolia:   http://127.0.0.1:5500/web/citizen.html
   Yerel ağ:  http://127.0.0.1:5500/web/citizen.html?ag=localhost
-  (Defter sunucusu 8001'de, run_all.py açık olmalı.)
+  (Ya da hepsi birden:  python baslat.py)
 -->
 <style>
   :root { --bg:#f5f6f4; --card:#fff; --ink:#1c2420; --muted:#5d6862; --line:#dde2de;
@@ -55,6 +56,18 @@
   .banner.bad { border:1px solid #e7b9b4; } .banner.ok { border:1px solid #bfdcc9; }
   .hidden { display:none; }
   ul.steps { margin:6px 0 0; padding-left:20px; font-size:14px; line-height:1.6; }
+  #toasts { position:fixed; top:16px; right:16px; width:380px; display:grid; gap:10px; z-index:10; }
+  .toast { background:#fff; border:1px solid var(--line); border-left:5px solid var(--accent); border-radius:10px;
+           padding:12px 14px; box-shadow:0 6px 24px rgba(0,0,0,.15); font-size:14px; animation:slide .35s ease-out; }
+  .toast.alert { border-left-color:var(--bad); }
+  .toast b.h { display:block; font-size:12px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); margin-bottom:4px; }
+  .toast .x { float:right; cursor:pointer; color:var(--muted); background:none; padding:0 4px; font-size:16px; }
+  @keyframes slide { from { transform:translateX(40px); opacity:0; } to { transform:none; opacity:1; } }
+  tr.new td { animation:flash 3s ease-out; }
+  @keyframes flash { from { background:#fff3c4; } to { background:transparent; } }
+  #notifList li { margin-bottom:6px; }
+  .live { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--ok); margin-right:6px; animation:pulse 1.6s infinite; }
+  @keyframes pulse { 50% { opacity:.3; } }
 </style>
 </head>
 <body>
@@ -76,6 +89,12 @@
   </section>
 
   <section id="banner" class="banner hidden"></section>
+
+  <section class="card hidden" id="notifCard">
+    <h2><span class="live"></span>Bildirimler <span class="muted" style="font-weight:400">(dosyanıza yapılan yeni erişimler anında burada görünür)</span></h2>
+    <ul id="notifList" class="muted" style="margin:0;padding-left:18px"><li>Henüz yeni bildirim yok. Personel ekranından bu kişinin dosyasını açarak deneyin.</li></ul>
+  </section>
+  <div id="toasts"></div>
 
   <section class="card hidden" id="resultCard">
     <h2 id="resultTitle">2. Dosyanıza yapılan erişimler</h2>
@@ -190,24 +209,39 @@ async function readAnchor() {
 }
 
 // ---------------------------------------------------------------------------
-async function show(tckn) {
-  $("loginMsg").textContent = "Kimlik doğrulanıyor...";
-  $("banner").className = "banner hidden";
+async function show(tckn, silent = false) {
+  if (!silent) {
+    $("loginMsg").textContent = "Kimlik doğrulanıyor...";
+    $("banner").className = "banner hidden";
+  }
   let me;
   try {
     me = await getJSON(`${CITIZEN}/login`, { method: "POST", headers: { "content-type": "application/json" },
                                             body: JSON.stringify({ tckn }) });
   } catch (e) {
-    $("loginMsg").textContent = e.message.includes("fetch") ? "Vatandaş servisine ulaşılamadı (run_all.py açık mı?)" : e.message;
+    $("loginMsg").textContent = e.message.includes("fetch") ? "Vatandaş servisine ulaşılamadı (python baslat.py açık mı?)" : e.message;
     return;
   }
   $("loginMsg").textContent = "Kayıtlar alınıyor ve doğrulanıyor...";
 
-  const [mine, alerts, staff, cp, pk, chain] = await Promise.all([
-    getJSON(`${LOG}/subject/${me.subject}`), getJSON(`${CITIZEN}/alerts/${me.subject}`),
-    getJSON(`${CITIZEN}/staff`), getJSON(`${LOG}/checkpoint`),
-    getJSON(`${LOG}/public-key`).then((r) => r.public_key), readAnchor(),
-  ]);
+  let mine, alerts, staff, cp, pk, chain;
+  try {
+    mine = await getJSON(`${LOG}/subject/${me.subject}`);
+  } catch (e) {
+    $("loginMsg").textContent = /fetch/i.test(e.message)
+      ? "Defter sunucusuna ulaşılamadı (8001 açık mı?)"
+      : "Defter sunucusu eski sürüm: Pencere 1'de Ctrl+C yapıp yeniden başlatın.";
+    return;
+  }
+  try {
+    [alerts, staff, cp, pk, chain] = await Promise.all([
+      getJSON(`${CITIZEN}/alerts/${me.subject}`), getJSON(`${CITIZEN}/staff`),
+      getJSON(`${LOG}/checkpoint`), getJSON(`${LOG}/public-key`).then((r) => r.public_key), readAnchor(),
+    ]);
+  } catch (e) {
+    $("loginMsg").textContent = "Sunuculardan biri cevap vermedi: " + e.message;
+    return;
+  }
   const cpOk = await verifyCheckpoint(cp, pk);
   const anchor = chain.anchor;
 
@@ -232,9 +266,73 @@ async function show(tckn) {
     }
     rows.push({ index, e, status, proofLen, leaf: bytes2hex(leaf), against, rules: alerts.alerts[String(index)] || [] });
   }
-  rows.sort((a, b) => a.e.timestamp.localeCompare(b.e.timestamp));
+  rows.sort((a, b) => b.index - a.index);     // En yeni erişim en üstte
   render(me, rows, alerts, staff, cp, cpOk, chain);
   $("loginMsg").textContent = "";
+  if (!silent) startWatching(tckn, me.subject, rows, staff, alerts);
+  return { rows, staff, alerts };
+}
+
+// ---------------------------------------------------------------------------
+// Canlı bildirim: defter birkaç saniyede bir kontrol edilir; bu kişiye ait yeni
+// bir kayıt görünce bildirim çıkar (gerçek hayatta e-Devlet/SMS bildirimi).
+// ---------------------------------------------------------------------------
+let watch = null, notifCount = 0;
+
+function startWatching(tckn, subject, rows, staff, alerts) {
+  if (watch) clearInterval(watch.timer);
+  watch = { tckn, subject, known: new Set(rows.map((r) => r.index)), busy: false };
+  $("notifCard").classList.remove("hidden");
+  $("notifList").innerHTML = `<li>Henüz yeni bildirim yok. Personel ekranından bu kişinin dosyasını açarak deneyin.</li>`;
+  notifCount = 0;
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  watch.timer = setInterval(poll, 3000);
+}
+
+async function poll() {
+  if (!watch || watch.busy) return;
+  watch.busy = true;
+  try {
+    const mine = await getJSON(`${LOG}/subject/${watch.subject}`);
+    const fresh = mine.entries.filter((e) => !watch.known.has(e.index));
+    if (fresh.length) {
+      const res = await show(watch.tckn, true);
+      for (const r of res.rows.filter((r) => !watch.known.has(r.index)).reverse()) notify(r, res.staff, res.alerts);
+      res.rows.forEach((r) => watch.known.add(r.index));
+      document.querySelectorAll("#rows tr[data-i]").forEach((tr) => {
+        if (fresh.some((f) => String(f.index) === tr.dataset.i)) tr.classList.add("new");
+      });
+    }
+  } catch (e) { /* Sunucu geçici olarak kapalı olabilir; bir sonraki turda tekrar denenir */ }
+  watch.busy = false;
+}
+
+function notify(r, staff, alerts) {
+  const s = staff[r.e.staff_id] || { name: r.e.staff_id, role: "", hospital: r.e.hospital };
+  const who = `${s.role === "Doktor" ? "Dr. " : ""}${s.name} (${s.role}, ${s.hospital})`;
+  const when = new Date(r.e.timestamp).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
+  const what = (CATEGORY[r.e.category] || r.e.category).toLocaleLowerCase("tr-TR");
+  const text = `${who}, ${when} tarihinde ${what} kaydınıza erişti. Amaç: ${PURPOSE[r.e.purpose] || r.e.purpose}.`;
+  const flags = r.rules.map((k) => alerts.rules[k] ? `${alerts.rules[k].level}: ${alerts.rules[k].text.split(" (")[0]}` : k);
+  const outside = !/^10\./.test(r.e.source_ip);
+
+  const t = document.createElement("div");
+  t.className = "toast" + (flags.length ? " alert" : "");
+  t.innerHTML = `<button class="x" title="Kapat">×</button><b class="h">${flags.length ? "Şüpheli erişim" : "Bilginize"}</b>${esc(text)}` +
+    (outside ? `<div style="margin-top:6px"><span class="pill bad">Hastane dışından: ${esc(r.e.source_ip)}</span></div>` : "") +
+    (flags.length ? `<div style="margin-top:6px">${flags.map((f) => `<span class="pill bad">${esc(f)}</span>`).join(" ")}</div>` : "") +
+    `<div class="muted" style="margin-top:6px;font-size:12px">Defter kaydı #${r.index} · ${r.status === "fail" ? "doğrulanamadı" : "doğrulandı"}</div>`;
+  t.querySelector(".x").onclick = () => t.remove();
+  $("toasts").prepend(t);
+  setTimeout(() => t.remove(), 15000);
+
+  if (notifCount++ === 0) $("notifList").innerHTML = "";
+  const li = document.createElement("li");
+  li.innerHTML = `<span style="color:var(--ink)">${esc(text)}</span> ` + flags.map((f) => `<span class="pill bad">${esc(f)}</span>`).join(" ");
+  $("notifList").prepend(li);
+
+  if ("Notification" in window && Notification.permission === "granted")
+    new Notification(flags.length ? "KimBaktı: Şüpheli erişim" : "KimBaktı: Dosyanıza erişildi", { body: text });
 }
 
 function render(me, rows, alerts, staff, cp, cpOk, chain) {
@@ -286,7 +384,7 @@ function render(me, rows, alerts, staff, cp, cpOk, chain) {
         const rule = alerts.rules[k] || { level: "?", text: k };
         return `<span class="pill ${LEVEL_CLASS[rule.level] || "neutral"}" title="${esc(rule.text)}">${esc(rule.level)}: ${esc(rule.text.split(" (")[0])}</span>`;
       }).join(" ");
-      return `<tr class="${r.rules.length ? "flagged" : ""}">
+      return `<tr class="${r.rules.length ? "flagged" : ""}" data-i="${r.index}">
         <td>${new Date(r.e.timestamp).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" })}</td>
         <td><b>${esc(s.name)}</b><br><span class="muted">${esc(s.role)}, ${esc(s.hospital)} (${esc(r.e.staff_id)})</span></td>
         <td>${esc(CATEGORY[r.e.category] || r.e.category)}</td>
@@ -317,7 +415,7 @@ getJSON(`${CITIZEN}/demo-examples`).then((list) => {
   document.querySelectorAll("button[data-t]").forEach((b) => b.addEventListener("click", () => {
     $("tckn").value = b.dataset.t; show(b.dataset.t);
   }));
-}).catch(() => { $("examples").innerHTML = `<span class="muted">Vatandaş servisine ulaşılamadı (python run_all.py açık mı?)</span>`; });
+}).catch(() => { $("examples").innerHTML = `<span class="muted">Vatandaş servisine ulaşılamadı (python baslat.py açık mı?)</span>`; });
 </script>
 </body>
 </html>

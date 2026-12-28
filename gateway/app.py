@@ -33,6 +33,7 @@ from typing import Optional
 
 import requests
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from ledger.merkle import leaf_hash
@@ -64,6 +65,8 @@ def fake_medical_record(p: dict) -> dict:
 
 PATIENTS = {p["tckn"]: fake_medical_record(p) for p in load_csv("patients.csv")}
 STAFF = {s["staff_id"]: s for s in load_csv("staff.csv")}
+APPOINTMENTS = load_csv("appointments.csv")
+ROLES_TR = {"doctor": "Doktor", "nurse": "Hemşire", "secretary": "Sekreter"}
 PSEUDO_SECRET = load_or_create_secret()
 
 
@@ -96,6 +99,8 @@ class LogClient:
 
 
 app = FastAPI(title="KimBaktı hastane ağ geçidi")
+# Personel ekranı (web/staff.html) tarayıcıdan bu servise bağlanır
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.state.log = LogClient(LOG_URL)
 _counter = itertools.count(1)
 
@@ -150,3 +155,41 @@ def access(req: AccessRequest, request: Request,
         # Olmayan birini aramak da kayda geçti (tarama girişimlerini görmek için)
         raise HTTPException(404, "hasta bulunamadı")
     return {"record": record, "receipt": receipt}
+
+
+# ---------------------------------------------------------------------------
+# Personel ekranı için yardımcı uç noktalar (hastanenin kendi bilgileri)
+# ---------------------------------------------------------------------------
+@app.get("/staff")
+def staff_list():
+    """Personel giriş ekranındaki liste (gerçekte hastanenin kimlik sistemi)."""
+    return [{"staff_id": s["staff_id"], "name": f'{s["first_name"]} {s["last_name"]}',
+             "role": ROLES_TR.get(s["role"], s["role"]), "hospital": s["hospital"],
+             "home_ip": s["home_ip"]} for s in STAFF.values()]
+
+
+@app.get("/staff/{staff_id}/patients")
+def staff_patients(staff_id: str):
+    """DEMO kolaylığı: personelin hastanesinde randevusu olan birkaç hasta ve
+    hiçbir randevu ilişkisi olmayan birkaç hasta (merak senaryosu için)."""
+    s = STAFF.get(staff_id)
+    if s is None:
+        raise HTTPException(404, "bilinmeyen personel")
+    own = [a for a in APPOINTMENTS if a["hospital"] == s["hospital"]
+           and (a["doctor_id"] == staff_id or s["role"] != "doctor")]
+    with_appt, seen = [], set()
+    for a in own:
+        if a["tckn"] not in seen and len(with_appt) < 5:
+            seen.add(a["tckn"])
+            with_appt.append({"tckn": a["tckn"], "name": PATIENTS[a["tckn"]]["name"], "date": a["date"]})
+    related = {a["tckn"] for a in APPOINTMENTS if a["hospital"] == s["hospital"]}
+    elsewhere = {a["tckn"] for a in APPOINTMENTS} - related     # Başka hastanenin hastaları
+    others = [{"tckn": t, "name": p["name"], "district": p["district"]}
+              for t, p in PATIENTS.items() if t in elsewhere][:4]
+    return {"with_appointment": with_appt, "without_appointment": others}
+
+
+@app.get("/appointments/{tckn}")
+def appointments(tckn: str):
+    """Hastanın randevuları (hastane içi bilgi; erişimin bakım bağlamı için)."""
+    return [a for a in APPOINTMENTS if a["tckn"] == tckn]

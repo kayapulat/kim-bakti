@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>KimBaktı · Sunum kontrol paneli</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .screens { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
+  .screen { display:block; text-decoration:none; color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:16px; background:#fafbfa; }
+  .screen:hover { border-color:var(--accent); }
+  .screen b { display:block; font-size:16px; margin-bottom:4px; color:var(--accent); }
+  .step { display:grid; grid-template-columns:28px 1fr auto; gap:10px; align-items:start; padding:12px 0; border-bottom:1px solid var(--line); }
+  .step:last-child { border-bottom:0; }
+  .num { width:26px; height:26px; border-radius:50%; background:var(--ink); color:#fff; display:grid; place-items:center; font-size:13px; font-weight:700; }
+  .services { display:flex; flex-wrap:wrap; gap:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>KimBaktı · Sunum kontrol paneli</h1>
+  <p>Bütün demo buradan yönetilir. Ekranları ayrı sekmelerde ya da ayrı monitörlerde açın.</p>
+</header>
+<main>
+
+  <section class="card">
+    <h2>Ekranlar</h2>
+    <div class="screens">
+      <a class="screen" id="lnkStaff" target="_blank"><b>1. Personel ekranı</b><span class="muted">Doktor, hemşire ya da sekreter hasta dosyasını açar. Önce deftere yazılır, sonra veri gösterilir.</span></a>
+      <a class="screen" id="lnkCitizen" target="_blank"><b>2. Vatandaş ekranı</b><span class="muted">"Verilerime kim baktı?" Her erişimde anında bildirim; kayıtlar tarayıcıda doğrulanır.</span></a>
+      <a class="screen" id="lnkWitness" target="_blank"><b>3. Tanık ekranı</b><span class="muted">Tanık 1, 2 ve 3 defteri ayrı ayrı kontrol edip imzalar ve MetaMask ile blokzincire onay verir.</span></a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Sistem durumu</h2>
+    <div class="services" id="services"></div>
+    <p class="muted" id="ledgerInfo" style="margin:10px 0 0"></p>
+  </section>
+
+  <section class="card">
+    <h2>Demo adımları</h2>
+    <div class="step"><div class="num">1</div>
+      <div><b>Bir aylık hastane trafiğini yükle</b><div class="muted">Sentetik verideki 9339 erişim, personel ekranının kullandığı aynı ağ geçidinden geçer ve deftere yazılır.</div>
+        <div class="progress hidden" id="prog"><div></div></div><div class="muted" id="replayMsg"></div></div>
+      <div><button id="btnReplay">Yükle</button></div></div>
+    <div class="step"><div class="num">2</div>
+      <div><b>Tanık turu</b><div class="muted">Üç tanık defteri kontrol eder; sadece eklenmişse eş imzalar. (Tanık ekranında tek tek de yapılabilir.)</div>
+        <div id="roundOut"></div></div>
+      <div><button id="btnRound">Tur başlat</button></div></div>
+    <div class="step"><div class="num">3</div>
+      <div><b>Blokzincire çapala</b><div class="muted">Tanıkların imzaladığı kök, üç tanık hesabıyla sözleşmeye yazılır (MetaMask'sız, otomatik). Sepolia'da ~1 dakika sürer.</div>
+        <pre class="hidden" id="anchorOut"></pre></div>
+      <div><button id="btnAnchor">Çapala</button></div></div>
+    <div class="step"><div class="num">4</div>
+      <div><b>Denetçi raporu</b><div class="muted">KVKK sorumlusu defterin tamamını indirir, kökü doğrular ve kuralları çalıştırır.</div>
+        <div id="auditOut"></div></div>
+      <div><button id="btnAudit">Raporu çıkar</button></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Saldırı ve dayanıklılık</h2>
+    <div class="step"><div class="num">A</div>
+      <div><b>Defter sunucusunu kapat</b><div class="muted">"Önce kayıt" kuralı: defter kapalıyken personel ekranında hasta verisi <i>gösterilmez</i>.</div></div>
+      <div><button id="btnLog" class="secondary">Kapat</button></div></div>
+    <div class="step"><div class="num">B</div>
+      <div><b>Saldırı: kötü niyetli yönetici izleri siler</b><div class="muted">S017'nin gece yaptığı 300 erişim silinir, yerine 400 sahte kayıt eklenir. Sonra tanık turu yapın ve vatandaş ekranını yenileyin.</div>
+        <div class="muted" id="attackMsg"></div></div>
+      <div class="row" style="flex-direction:column;align-items:stretch"><button id="btnAttack" class="danger">Saldır</button>
+        <button id="btnRestore" class="secondary">Saldırı öncesine dön</button></div></div>
+  </section>
+
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const api = async (path, method = "GET") => {
+  const r = await fetch(path, { method });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body));
+  return body;
+};
+const REASONS = { rollback: "defter küçülmüş (kayıt silinmiş)", inconsistent: "geçmiş değiştirilmiş",
+                  bad_signature: "imza geçersiz" };
+let net = params.get("ag") || "sepolia", logUp = true;
+
+function setLinks() {
+  $("lnkStaff").href = `staff.html?ag=${net}`;
+  $("lnkCitizen").href = `citizen.html?ag=${net}`;
+  $("lnkWitness").href = `witness.html?ag=${net}`;
+}
+setLinks();
+
+async function refresh() {
+  let s;
+  try { s = await api("/api/status"); } catch { $("services").innerHTML = `<span class="pill bad">Kontrol servisi kapalı (python baslat.py)</span>`; return; }
+  net = s.network; setLinks();
+  $("services").innerHTML = s.services.map((x) => `<span class="pill ${x.up ? "ok" : "bad"}">${esc(x.name)} :${x.port} ${x.up ? "açık" : "kapalı"}</span>`).join("") +
+    `<span class="pill ${s.deployed ? "neutral" : "bad"}">blokzincir: ${esc(s.network)}${s.deployed ? "" : " (sözleşme yüklenmemiş)"}</span>` +
+    (s.attacked ? `<span class="pill bad">DEFTER SALDIRIYA UĞRADI</span>` : "");
+  const cp = s.checkpoint;
+  $("ledgerInfo").innerHTML = cp ? `Defter: <b>${cp.size}</b> kayıt · kök <span class="mono">${cp.root.slice(0, 24)}…</span>` : "Defter sunucusu kapalı.";
+  logUp = s.services.find((x) => x.name === "defter").up;
+  $("btnLog").textContent = logUp ? "Kapat" : "Aç";
+  $("btnRestore").disabled = !s.attacked;
+  $("btnReplay").disabled = !cp || cp.size >= 9339 || s.task.running;
+  const t = s.task;
+  if (t.name === "Trafik yükleniyor") {
+    $("prog").classList.toggle("hidden", !t.running);
+    $("prog").firstElementChild.style.width = t.total ? `${(100 * t.done / t.total).toFixed(1)}%` : "0";
+    $("replayMsg").textContent = t.running ? `${t.done} / ${t.total} erişim gönderildi...` : t.message;
+  }
+  if (t.name === "Blokzincire çapalanıyor") {
+    $("anchorOut").classList.remove("hidden");
+    $("anchorOut").textContent = t.running ? "Çalışıyor... (Sepolia'da her işlem 10-30 sn)" : t.message;
+    $("btnAnchor").disabled = t.running;
+  }
+}
+
+$("btnReplay").onclick = () => api("/api/replay", "POST").then(refresh).catch((e) => alert(e.message));
+$("btnAnchor").onclick = () => api("/api/anchor", "POST").then(refresh).catch((e) => alert(e.message));
+$("btnRound").onclick = async () => {
+  $("roundOut").innerHTML = `<span class="muted">Tanıklar kontrol ediyor...</span>`;
+  const r = await api("/api/round", "POST");
+  const n = Object.values(r).filter((x) => x.ok).length;
+  $("roundOut").innerHTML = `<div class="row" style="margin-top:8px">` + Object.entries(r).map(([k, v]) => v.ok
+      ? `<span class="pill ok">${k}: imzaladı (${v.size} kayıt)</span>`
+      : `<span class="pill bad">${k}: REDDETTİ, ${esc(REASONS[v.reason] || v.reason)}</span>`).join("") +
+    `<b class="pill ${n >= 2 ? "ok" : "bad"}">${n}/3 → ${n >= 2 ? "GÜVENİLİR" : "ALARM"}</b></div>`;
+};
+$("btnAudit").onclick = async () => {
+  $("auditOut").innerHTML = `<span class="muted">Denetçi çalışıyor...</span>`;
+  try {
+    const r = await api("/api/audit", "POST");
+    const rows = r.staff.filter((x) => x.score > 0);
+    $("auditOut").innerHTML = `<table style="margin-top:8px"><thead><tr><th>Personel</th><th>Erişim</th><th>Puan</th><th>Seviye</th><th>Kurallar</th></tr></thead><tbody>` +
+      rows.map((x) => `<tr><td>${x.staff_id}</td><td>${x.accesses}</td><td>${x.score}</td>` +
+        `<td><span class="pill ${x.level === "KRİTİK" || x.level === "YÜKSEK" ? "bad" : "warn"}">${x.level}</span></td>` +
+        `<td>${Object.entries(x.rules).map(([k, v]) => `${k}×${v}`).join(", ")}</td></tr>`).join("") +
+      `</tbody></table><p class="muted">Alarmsız personel: ${r.staff.length - rows.length}</p>`;
+  } catch (e) { $("auditOut").innerHTML = `<pre>${esc(e.message)}</pre>`; }
+};
+$("btnLog").onclick = () => api(`/api/log/${logUp ? "stop" : "start"}`, "POST").then(refresh);
+$("btnAttack").onclick = async () => {
+  if (!confirm("Defter kurcalanacak (yedek alınır). Devam?")) return;
+  $("attackMsg").textContent = "Saldırı yapılıyor...";
+  const r = await api("/api/attack", "POST");
+  $("attackMsg").textContent = r.message + " Şimdi 2. adımdaki tanık turunu çalıştırın.";
+  refresh();
+};
+$("btnRestore").onclick = async () => {
+  const r = await api("/api/restore", "POST");
+  $("attackMsg").textContent = r.message;
+  $("roundOut").innerHTML = "";
+  refresh();
+};
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

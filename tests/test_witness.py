@@ -140,3 +140,34 @@ def test_latest_cosignature_survives_restart(tmp_path):
     cosig = w.cosign(log.checkpoint(), log.proof)
     w2 = make_witness(tmp_path, "tanik-1", log)
     assert w2.latest_cosignature == cosig
+
+
+def test_witness_server_reports_last_rejection(tmp_path, monkeypatch):
+    """Tanık ekranı, tur başka yerden başlatılsa bile reddi görebilmeli."""
+    import importlib
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("KIMBAKTI_LOG_DB", str(tmp_path / "log.db"))
+    monkeypatch.setenv("KIMBAKTI_LOG_KEY", str(tmp_path / "log.key"))
+    monkeypatch.setenv("WITNESS_KEY", str(tmp_path / "w.key"))
+    monkeypatch.setenv("WITNESS_STATE", str(tmp_path / "w.json"))
+    import ledger.server
+    import witness.server
+    log = TestClient(importlib.reload(ledger.server).app)
+    ws = importlib.reload(witness.server)
+
+
+    class NoTimeout:                       # TestClient 'timeout' parametresini sevmiyor
+        def get(self, url, **kw):
+            kw.pop("timeout", None)
+            return log.get(url, **kw)
+    ws._http = NoTimeout()
+    ws.LOG_URL = ""
+    for i in range(5):
+        log.post("/entries", json={"n": i})
+    client = TestClient(ws.app)
+    assert client.post("/update").status_code == 200
+    assert client.get("/status").json()["last_error"] is None
+    # Tanık eski bir duruma geri sarılmış bir defter görsün (rollback)
+    ws.witness().state = {"size": 99, "root": "00" * 32}
+    assert client.post("/update").status_code == 409
+    assert client.get("/status").json()["last_error"]["reason"] == "rollback"

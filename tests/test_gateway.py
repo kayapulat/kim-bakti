@@ -107,3 +107,14 @@ def test_checkpoint_is_signed_by_log(system):
     cp = log_http.get("/checkpoint").json()
     sig = cp.pop("signature")
     assert verify(pk, cp, sig)
+
+
+def test_staff_screen_helpers(system):
+    client, _, gw = system
+    staff = client.get("/staff").json()
+    assert len(staff) == 20 and {"name", "role", "hospital"} <= set(staff[0])
+    pts = client.get("/staff/S002/patients").json()
+    assert pts["with_appointment"] and pts["without_appointment"]
+    t = pts["with_appointment"][0]["tckn"]
+    assert all(a["tckn"] == t for a in client.get(f"/appointments/{t}").json())
+    assert client.get("/staff/S999/patients").status_code == 404

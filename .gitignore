@@ -10,3 +10,5 @@ contracts/deployments/localhost.json
 # Sepolia tanık gizli anahtarları: ASLA GitHub'a gönderilmez
 contracts/secrets/
 alerts.json
+# Saldırı demosundan önce alınan defter yedeği
+*.saldiri-oncesi

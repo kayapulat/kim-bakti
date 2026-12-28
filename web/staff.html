@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>KimBaktı · Personel ekranı</title>
+<link rel="stylesheet" href="style.css">
+<!--
+  KimBaktı - Ekran 1: Hastane personelinin hasta dosyası açtığı ekran.
+  Ağ geçidine (8000) bağlanır. Kural: erişim önce hastanenin DIŞINDAKİ deftere
+  yazılır, imzalı fiş alınır; ancak sonra hasta verisi gösterilir.
+-->
+<style>
+  header { background:#1d3a4a; }
+  .record { border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-top:12px; background:#fafcfd; }
+  .record h3 { margin:0 0 8px; font-size:16px; }
+  .steps li .t { font-weight:600; }
+  .steps li .d { color:var(--muted); font-size:13px; margin-top:2px; }
+  .radio { display:flex; flex-direction:column; gap:6px; font-size:14px; }
+  .radio label { display:flex; gap:8px; align-items:center; margin:0; color:var(--ink); font-weight:400; font-size:14px; }
+  .radio input { width:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hastane Bilgi Sistemi <span class="tag">Personel ekranı</span></h1>
+  <p>Hasta dosyasına her erişim, veri gösterilmeden ÖNCE bağımsız bir deftere kaydedilir. Hasta bu kaydı anında görür.</p>
+</header>
+<main>
+  <div class="grid2">
+    <section class="card">
+      <h2>Hasta dosyası aç</h2>
+
+      <label for="staff">Personel (oturum açan)</label>
+      <select id="staff"></select>
+
+      <label>Bağlantı yeri</label>
+      <div class="radio">
+        <label><input type="radio" name="net" value="home" checked> Hastane ağı <span class="mono" id="homeIp"></span></label>
+        <label><input type="radio" name="net" value="outside"> Hastane dışı (185.77.12.9), şifre paylaşımı senaryosu</label>
+      </div>
+
+      <label for="tckn">Hasta T.C. kimlik no</label>
+      <input id="tckn" maxlength="11" inputmode="numeric" placeholder="11 haneli T.C. no">
+      <div class="muted" style="margin-top:6px">Demo için hızlı seçim:</div>
+      <div class="chips" id="quick"></div>
+      <div class="muted" id="apptInfo" style="margin-top:8px"></div>
+
+      <label for="category">Neye erişilecek?</label>
+      <select id="category">
+        <option value="lab">Tahlil sonuçları</option>
+        <option value="imaging">Görüntüleme</option>
+        <option value="prescription">Reçeteler</option>
+        <option value="demographics">Kimlik ve iletişim bilgileri</option>
+      </select>
+
+      <label for="purpose">Amaç</label>
+      <select id="purpose">
+        <option value="treatment">Tedavi</option>
+        <option value="registration">Hasta kaydı</option>
+      </select>
+
+      <label>Erişim zamanı</label>
+      <div class="radio">
+        <label><input type="radio" name="when" value="appt" id="whenAppt" disabled> Randevu günü, 10:30 (simülasyon)</label>
+        <label><input type="radio" name="when" value="now" checked> Şimdi</label>
+        <label><input type="radio" name="when" value="night"> Bu gece 02:30 (simülasyon)</label>
+      </div>
+
+      <div class="row" style="margin-top:16px">
+        <button id="open">Hasta dosyasını aç</button>
+        <span class="muted" id="msg"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Ne oldu?</h2>
+      <ol class="steps" id="steps"><li class="muted">Soldan bir hasta seçip dosyayı açın.</li></ol>
+      <div id="record"></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Bu oturumdaki erişimler</h2>
+    <table>
+      <thead><tr><th>Zaman</th><th>Personel</th><th>Hasta</th><th>Neye</th><th>Nereden</th><th>Defter kaydı</th><th>Sonuç</th></tr></thead>
+      <tbody id="history"><tr><td colspan="7" class="muted">Henüz erişim yok.</td></tr></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+const GATEWAY = "http://127.0.0.1:8000";
+const OUTSIDE_IP = "185.77.12.9";
+const CATEGORY = { lab: "Tahlil sonuçları", imaging: "Görüntüleme", prescription: "Reçeteler", demographics: "Kimlik ve iletişim" };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const getJSON = async (url, opts) => {
+  const r = await fetch(url, opts);
+  const body = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, body };
+};
+let STAFF = {}, appts = [], history = [];
+
+const me = () => STAFF[$("staff").value];
+const title = (s) => (s.role === "Doktor" ? "Dr. " : "") + s.name;
+const pad = (n) => String(n).padStart(2, "0");
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+
+async function init() {
+  const r = await getJSON(`${GATEWAY}/staff`).catch(() => null);
+  if (!r || !r.ok) { $("msg").textContent = "Ağ geçidine ulaşılamadı (python baslat.py açık mı?)"; return; }
+  STAFF = Object.fromEntries(r.body.map((s) => [s.staff_id, s]));
+  const groups = {};
+  r.body.forEach((s) => (groups[s.hospital] ||= []).push(s));
+  $("staff").innerHTML = Object.entries(groups).map(([h, list]) => `<optgroup label="${h}">` +
+    list.map((s) => `<option value="${s.staff_id}">${esc(title(s))} (${s.role}, ${s.staff_id})</option>`).join("") + `</optgroup>`).join("");
+  $("staff").value = "S002";
+  await onStaff();
+}
+
+async function onStaff() {
+  const s = me();
+  $("homeIp").textContent = s.home_ip;
+  const r = await getJSON(`${GATEWAY}/staff/${s.staff_id}/patients`);
+  $("quick").innerHTML =
+    r.body.with_appointment.map((p) => `<button class="chip" data-t="${p.tckn}" title="Randevu: ${p.date}">${esc(p.name)} · randevulu</button>`).join("") +
+    r.body.without_appointment.map((p) => `<button class="chip other" data-t="${p.tckn}" title="${esc(p.district)}">${esc(p.name)} · randevusuz</button>`).join("");
+  document.querySelectorAll("#quick .chip").forEach((b) => b.onclick = () => { $("tckn").value = b.dataset.t; onPatient(); });
+  onPatient();
+}
+
+async function onPatient() {
+  const t = $("tckn").value.trim();
+  appts = [];
+  if (t.length === 11) {
+    const r = await getJSON(`${GATEWAY}/appointments/${t}`);
+    appts = (r.body || []).filter((a) => a.hospital === me().hospital);
+  }
+  $("whenAppt").disabled = !appts.length;
+  if (!appts.length && $("whenAppt").checked) document.querySelector('input[name=when][value=now]').checked = true;
+  if (appts.length) $("whenAppt").checked = true;
+  $("apptInfo").innerHTML = t.length !== 11 ? "" : appts.length
+    ? `<span class="pill ok">Hastanın ${me().hospital}'da randevusu var: ${appts.map((a) => a.date).join(", ")}</span>`
+    : `<span class="pill warn">Bu hastanın ${me().hospital}'da randevusu yok</span>`;
+}
+
+function timestamp() {
+  const w = document.querySelector("input[name=when]:checked").value;
+  if (w === "appt") return `${appts[0].date}T10:30:00`;
+  if (w === "night") return `${today()}T02:30:00`;
+  return null;   // Ağ geçidi şimdiki zamanı kullanır
+}
+
+function renderSteps(list) {
+  $("steps").innerHTML = list.map(([cls, t, d]) => `<li class="${cls}"><div class="t">${t}</div><div class="d">${d}</div></li>`).join("");
+}
+
+async function openRecord() {
+  const s = me(), tckn = $("tckn").value.trim();
+  if (tckn.length !== 11) { $("msg").textContent = "11 haneli T.C. no girin"; return; }
+  const ip = document.querySelector("input[name=net]:checked").value === "outside" ? OUTSIDE_IP : s.home_ip;
+  const body = { staff_id: s.staff_id, tckn, category: $("category").value, purpose: $("purpose").value };
+  const ts = timestamp();
+  if (ts) body.timestamp = ts;
+  $("record").innerHTML = "";
+  $("msg").textContent = "";
+  renderSteps([["", "1. Erişim isteği hazırlandı", `${esc(title(s))} → ${CATEGORY[body.category]}, ${ip}`],
+               ["muted", "2. Bağımsız deftere yazılıyor...", "Defter fişi bekleniyor"]]);
+  const r = await getJSON(`${GATEWAY}/access`, { method: "POST", headers: { "content-type": "application/json", "X-Source-IP": ip },
+                                                body: JSON.stringify(body) }).catch(() => ({ ok: false, status: 0, body: {} }));
+  const when = ts ? ts.replace("T", " ") : new Date().toLocaleString("tr-TR");
+  let result;
+  if (r.status === 503 || r.status === 0) {
+    renderSteps([["ok", "1. Erişim isteği hazırlandı", `${esc(title(s))} → ${CATEGORY[body.category]}, ${ip}`],
+                 ["bad", "2. Deftere YAZILAMADI", "Defter sunucusuna ulaşılamadı ya da fiş geçersiz."],
+                 ["bad", "3. Hasta verisi GÖSTERİLMEDİ", "Kural: kayıt yoksa veri yok. Bu erişim iz bırakmadan yapılamaz."]]);
+    result = `<span class="pill bad">Engellendi: defter yok</span>`;
+  } else if (r.status === 404) {
+    renderSteps([["ok", "1. Erişim isteği hazırlandı", ""], ["ok", "2. Deftere yazıldı", "Olmayan bir kişiyi aramak da kayda geçer (tarama girişimi)."],
+                 ["bad", "3. Hasta bulunamadı", "Bu T.C. no hastanede kayıtlı değil."]]);
+    result = `<span class="pill warn">Hasta yok (yine de kaydedildi)</span>`;
+  } else if (r.ok) {
+    const rc = r.body.receipt, rec = r.body.record;
+    renderSteps([["ok", "1. Erişim isteği hazırlandı", `${esc(title(s))} → ${CATEGORY[body.category]}, ${ip}`],
+                 ["ok", `2. Deftere yazıldı: kayıt #${rc.index}`, `İmzalı fiş alındı ve ağ geçidi imzayı doğruladı. Kayıt özeti <span class="mono">${rc.leaf_hash.slice(0, 24)}…</span>`],
+                 ["ok", "3. Hasta verisi gösterildi", "Hasta bu erişimi vatandaş ekranında şimdi görebilir."]]);
+    $("record").innerHTML = `<div class="record"><h3>${esc(rec.name)}</h3><dl>
+      <dt>T.C. no</dt><dd>${esc(rec.tckn)}</dd><dt>İlçe</dt><dd>${esc(rec.district)}</dd>
+      <dt>Kan grubu</dt><dd>${esc(rec.blood_type)}</dd>
+      <dt>Son tahlil</dt><dd>Glukoz ${rec.last_lab.glucose} mg/dL, kolesterol ${rec.last_lab.cholesterol} mg/dL</dd></dl></div>`;
+    result = `<span class="pill ok">Kayıt #${rc.index}</span>`;
+    history.unshift({ when, s, name: rec.name, cat: CATEGORY[body.category], ip, idx: `#${rc.index}`, result: `<span class="pill ok">Gösterildi</span>` });
+  } else {
+    renderSteps([["bad", "Hata", esc(r.body.detail || r.status)]]);
+  }
+  if (!r.ok) history.unshift({ when, s, name: tckn, cat: CATEGORY[body.category], ip, idx: r.status === 404 ? "kaydedildi" : "—", result });
+  $("history").innerHTML = history.map((h) => `<tr><td>${esc(h.when)}</td><td>${esc(title(h.s))}</td><td>${esc(h.name)}</td><td>${h.cat}</td>` +
+    `<td class="mono">${h.ip}</td><td>${h.idx}</td><td>${h.result}</td></tr>`).join("");
+}
+
+$("staff").onchange = onStaff;
+$("tckn").oninput = onPatient;
+$("open").onclick = openRecord;
+init();
+</script>
+</body>
+</html>

@@ -14,7 +14,6 @@ def services(tmp_path, monkeypatch):
     monkeypatch.setenv("KIMBAKTI_LOG_DB", str(tmp_path / "log.db"))
     monkeypatch.setenv("KIMBAKTI_LOG_KEY", str(tmp_path / "log.key"))
     monkeypatch.setenv("KIMBAKTI_PSEUDO_KEY", str(tmp_path / "pseudonym.key"))
-    monkeypatch.setenv("KIMBAKTI_ALERTS", str(tmp_path / "alerts.json"))
     import privacy.pseudonym
     importlib.reload(privacy.pseudonym)
     import ledger.server
@@ -51,16 +50,30 @@ def test_log_finds_entries_by_subject_also_after_restart(services, tmp_path):
     assert log2.get("/subject/PX").json()["entries"] == []
 
 
-def test_alerts_are_filtered_per_citizen(services):
-    _, cit, tmp = services
-    assert cit.get("/alerts/PA").json()["available"] is False      # Denetçi henüz çalışmadı
-    (tmp / "alerts.json").write_text(json.dumps({"alerts": [
-        {"index": 3, "rule": "TUZAK", "subject": "PA"},
-        {"index": 3, "rule": "MESAI_DISI", "subject": "PA"},
-        {"index": 4, "rule": "TOPLU", "subject": "PB"}]}))
-    r = cit.get("/alerts/PA").json()
-    assert r["available"] and r["alerts"] == {"3": ["TUZAK", "MESAI_DISI"]}
+def test_alerts_are_computed_live_from_the_log(services, monkeypatch):
+    _, cit_client, _ = services
+    import citizen.server as cit
+    entries = [(0, {"staff_id": "S001", "subject": "PA", "hospital": "Hastane-A",
+                    "source_ip": "10.0.0.1", "timestamp": "2026-11-03T02:00:00"}),
+               (1, {"staff_id": "S002", "subject": "PB", "hospital": "Hastane-A",
+                    "source_ip": "185.77.12.9", "timestamp": "2026-11-03T10:00:00"})]
+    monkeypatch.setattr(cit, "log_entries", lambda: (("k", 1), entries))
+    r = cit_client.get("/alerts/PA").json()
+    assert r["available"] and set(r["alerts"]["0"]) == {"MESAI_DISI", "ILISKISIZ"}
+    assert "1" not in r["alerts"]                          # Başkasının alarmı görünmez
     assert r["rules"]["TUZAK"]["level"] == "KRİTİK"
+
+
+def test_alerts_unavailable_when_log_is_down(services, monkeypatch):
+    _, cit_client, _ = services
+    import requests
+    import citizen.server as cit
+
+    def down():
+        raise requests.ConnectionError("kapalı")
+    monkeypatch.setattr(cit, "log_entries", down)
+    monkeypatch.setattr(cit, "_cache", {"key": None, "alerts": []})
+    assert cit_client.get("/alerts/PA").json()["available"] is False
 
 
 def test_staff_directory_and_demo_examples(services):

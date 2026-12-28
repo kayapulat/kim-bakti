@@ -35,6 +35,7 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 _http = requests.Session()
 _witness = None
+_last_error = None      # Son reddin sebebi (tanık ekranında ALARM göstermek için)
 
 
 def witness() -> Witness:
@@ -59,11 +60,21 @@ def public_key():
 
 @app.post("/update")
 def update():
+    global _last_error
     cp = _http.get(f"{LOG_URL}/checkpoint", timeout=5).json()
     try:
-        return witness().cosign(cp, consistency_from_log)
+        cosig = witness().cosign(cp, consistency_from_log)
+        _last_error = None
+        return cosig
     except WitnessError as e:
-        raise HTTPException(409, {"witness": NAME, "reason": e.reason, "detail": str(e)})
+        _last_error = {"witness": NAME, "reason": e.reason, "detail": str(e)}
+        raise HTTPException(409, _last_error)
+
+
+@app.get("/status")
+def status():
+    """Son eş imza ve (varsa) son kontrolde neden reddettiği."""
+    return {"witness": NAME, "cosignature": witness().latest_cosignature, "last_error": _last_error}
 
 
 @app.get("/latest")
