@@ -15,8 +15,9 @@ Akış (POST /access):
   5. Ancak şimdi hasta verisini döndür.
   Defter ulaşılamazsa ya da fiş geçersizse -> 503, VERİ YOK.
 
-NOT: Şimdilik deftere T.C. numarası açık yazılıyor. Adım 7'de bunun yerine
-takma ad ve şifreleme gelecek; bu bilinçli olarak sonraya bırakıldı.
+Adım 7: Deftere T.C. numarası DEĞİL, anahtarlı takma ad (subject) yazılır.
+Defteri okuyan biri kimin dosyasına bakıldığını anlayamaz; vatandaş ise
+kendi takma adıyla kendi kayıtlarını bulabilir (privacy/pseudonym.py).
 
 Çalıştırma:  uvicorn gateway.app:app --port 8000
              (Önce defter sunucusu 8001 portunda çalışıyor olmalı.)
@@ -36,6 +37,7 @@ from pydantic import BaseModel
 
 from ledger.merkle import leaf_hash
 from ledger.signing import canonical, verify
+from privacy.pseudonym import load_or_create_secret, pseudonym
 
 DATA = Path(__file__).parent.parent / "data"
 LOG_URL = os.environ.get("KIMBAKTI_LOG_URL", "http://127.0.0.1:8001")
@@ -62,6 +64,7 @@ def fake_medical_record(p: dict) -> dict:
 
 PATIENTS = {p["tckn"]: fake_medical_record(p) for p in load_csv("patients.csv")}
 STAFF = {s["staff_id"]: s for s in load_csv("staff.csv")}
+PSEUDO_SECRET = load_or_create_secret()
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +126,7 @@ def access(req: AccessRequest, request: Request,
         "event_id": f"G{next(_counter):06d}",
         "timestamp": req.timestamp or datetime.now().isoformat(timespec="seconds"),
         "staff_id": req.staff_id,
-        "tckn": req.tckn,                      # Adım 7'de takma ad olacak
+        "subject": pseudonym(PSEUDO_SECRET, req.tckn),   # T.C. numarası deftere GİRMEZ
         "hospital": staff["hospital"],
         "category": req.category,
         "purpose": req.purpose,

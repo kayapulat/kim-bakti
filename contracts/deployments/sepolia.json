@@ -1,8 +1,8 @@
 {
   "network": "sepolia",
-  "address": "0x2aA8E84Fa0160a11A96957D4A6Ca4c9e97ceedC5",
+  "address": "0x68F219a58d638d723D91726Dac4b6E80CC9e8e22",
   "chainId": 11155111,
-  "deployBlock": 12422422,
+  "deployBlock": 12428592,
   "explorer": "https://sepolia.etherscan.io",
   "quorum": 2,
   "witnesses": {

@@ -9,3 +9,4 @@ contracts/cache/
 contracts/deployments/localhost.json
 # Sepolia tanık gizli anahtarları: ASLA GitHub'a gönderilmez
 contracts/secrets/
+alerts.json

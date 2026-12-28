@@ -16,6 +16,9 @@ def system(tmp_path, monkeypatch):
     # Her test için temiz bir defter ve anahtar
     monkeypatch.setenv("KIMBAKTI_LOG_DB", str(tmp_path / "log.db"))
     monkeypatch.setenv("KIMBAKTI_LOG_KEY", str(tmp_path / "log.key"))
+    monkeypatch.setenv("KIMBAKTI_PSEUDO_KEY", str(tmp_path / "pseudonym.key"))
+    import privacy.pseudonym
+    importlib.reload(privacy.pseudonym)
     import ledger.server
     import gateway.app
     log_server = importlib.reload(ledger.server)
@@ -38,8 +41,13 @@ def test_access_is_logged_before_data_is_returned(system):
     assert r.json()["record"]["tckn"] == tckn
     # Kayıt gerçekten defterde mi?
     idx = r.json()["receipt"]["index"]
-    stored = json.loads(log_http.get(f"/entries/{idx}").json()["data"])
-    assert stored["staff_id"] == "S001" and stored["tckn"] == tckn
+    raw = log_http.get(f"/entries/{idx}").json()["data"]
+    stored = json.loads(raw)
+    assert stored["staff_id"] == "S001"
+    # Adım 7: deftere T.C. numarası değil, takma ad yazılmış olmalı
+    assert tckn not in raw
+    from privacy.pseudonym import pseudonym
+    assert stored["subject"] == pseudonym(gw.PSEUDO_SECRET, tckn)
 
 
 def test_no_data_when_log_is_down(system):

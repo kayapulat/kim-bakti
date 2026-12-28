@@ -9,6 +9,7 @@ Uç noktalar:
   GET  /public-key                     Defterin imza doğrulama anahtarı
   POST /entries                        Kayıt ekle -> imzalı "kaydettim" fişi
   GET  /entries/{index}                Bir kaydı oku
+  GET  /entries?start=&limit=          Kayıtları toplu oku (denetçi için)
   GET  /checkpoint                     İmzalı kontrol noktası (boyut + kök)
   GET  /proof/inclusion?index=&size=   Dahil etme kanıtı
   GET  /proof/consistency?old=&new=    Tutarlılık kanıtı
@@ -60,6 +61,14 @@ def add_entry(entry: dict = Body(...)):
     receipt = {"index": index, "leaf_hash": leaf_hash(data).hex(), "timestamp": now()}
     receipt["signature"] = sign(key, receipt)
     return receipt
+
+
+@app.get("/entries")
+def list_entries(start: int = 0, limit: int = 1000):
+    """Denetçinin defteri parça parça indirmesi için (en fazla 5000 kayıt)."""
+    end = min(ledger.size, start + min(limit, 5000))
+    return {"start": start, "size": ledger.size,
+            "entries": [ledger.get(i).decode("utf-8") for i in range(start, end)]}
 
 
 @app.get("/entries/{index}")
