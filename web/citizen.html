@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KimBaktı · Verilerime kim baktı?</title>
+<!--
+  KimBaktı - Adım 8: Vatandaş sayfası
+
+  Vatandaş T.C. numarasıyla "giriş yapar" ve sağlık dosyasına kimin, ne zaman,
+  neden baktığını görür. Önemli olan şu: sayfa sunuculara GÜVENMEZ.
+  Her kayıt için Merkle dahil etme kanıtını defterden alır, hesabı TARAYICIDA
+  kendisi yapar ve sonucu blokzincirdeki köke (tanıkların 2/3 onayıyla
+  çapalanmış) karşılaştırır. Henüz çapalanmamış yeni kayıtlar, defterin
+  imzalı kontrol noktasıyla doğrulanır (Ed25519 imzası tarayıcıda kontrol edilir).
+
+  Açmak için kim-bakti klasöründe:  python -m http.server 5500
+  Sepolia:   http://127.0.0.1:5500/web/citizen.html
+  Yerel ağ:  http://127.0.0.1:5500/web/citizen.html?ag=localhost
+  (Defter sunucusu 8001'de, run_all.py açık olmalı.)
+-->
+<style>
+  :root { --bg:#f5f6f4; --card:#fff; --ink:#1c2420; --muted:#5d6862; --line:#dde2de;
+          --accent:#1f6f8b; --ok:#2e7d4f; --warn:#8a5a00; --bad:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--ink); color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:#c9d2cc; font-size:14px; }
+  header a { color:#fff; } #netSwitch b { color:#fff; }
+  a { color:var(--accent); }
+  main { max-width:1040px; margin:0 auto; padding:20px 16px 48px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; }
+  .card h2 { margin:0 0 12px; font-size:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  input { font-size:16px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; width:220px; letter-spacing:1px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 16px; font-size:15px; cursor:pointer; }
+  button.small { background:#e8eef1; color:var(--accent); padding:6px 10px; font-size:13px; }
+  button:disabled { background:#9aa7a0; cursor:not-allowed; }
+  .mono { font-family:ui-monospace, Consolas, monospace; font-size:12px; word-break:break-all; }
+  .muted { color:var(--muted); font-size:14px; }
+  .pill { display:inline-block; padding:3px 9px; border-radius:99px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .ok { background:#e3f1e8; color:var(--ok); } .warn { background:#fbf0d9; color:var(--warn); }
+  .bad { background:#f8e4e2; color:var(--bad); } .neutral { background:#e8eef1; color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:9px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  td:first-child { white-space:nowrap; }
+  tr.flagged td { background:#fdf6f5; }
+  tr.detail td { background:#fafbfa; font-size:12px; }
+  .summary { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; }
+  .stat { border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .stat b { display:block; font-size:24px; margin-top:2px; }
+  .banner { border-radius:10px; padding:14px 18px; font-size:15px; }
+  .banner.bad { border:1px solid #e7b9b4; } .banner.ok { border:1px solid #bfdcc9; }
+  .hidden { display:none; }
+  ul.steps { margin:6px 0 0; padding-left:20px; font-size:14px; line-height:1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Verilerime kim baktı?</h1>
+  <p>Sağlık dosyanıza yapılan her erişim, hastanenin dışındaki bir deftere yazılır. Bu sayfa o kayıtları gösterir ve her birini sizin tarayıcınızda doğrular.</p>
+  <p id="netSwitch"></p>
+</header>
+<main>
+
+  <section class="card">
+    <h2>1. Giriş (e-Devlet taklidi)</h2>
+    <div class="row">
+      <input id="tckn" maxlength="11" placeholder="T.C. kimlik no" inputmode="numeric">
+      <button id="login">Erişimlerimi göster</button>
+      <span id="loginMsg" class="muted"></span>
+    </div>
+    <div class="row" style="margin-top:12px" id="examples"></div>
+  </section>
+
+  <section id="banner" class="banner hidden"></section>
+
+  <section class="card hidden" id="resultCard">
+    <h2 id="resultTitle">2. Dosyanıza yapılan erişimler</h2>
+    <div class="summary" id="summary"></div>
+    <p class="muted" id="anchorInfo" style="margin:14px 0 4px"></p>
+    <table>
+      <thead><tr><th>Tarih</th><th>Kim baktı?</th><th>Neye?</th><th>Amaç</th><th>Nereden?</th><th>Doğrulama</th><th>Denetçi</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Bu sayfa neyi doğruluyor, neyi doğrulayamıyor?</h2>
+    <ul class="steps">
+      <li><b>Blokzincirdeki kökle doğrulandı:</b> Kayıt, bağımsız tanıkların en az 2/3'ünün onaylayıp blokzincire yazdığı Merkle kökünün içinde. Defteri tutan kurum bu kaydı artık sessizce silemez ya da değiştiremez.</li>
+      <li><b>İmzalı kontrol noktasıyla doğrulandı:</b> Kayıt yeni, henüz blokzincire çapalanmadı. Defterin imzası doğru; bir sonraki tanık turunda çapalanacak.</li>
+      <li><b>Doğrulanamadı:</b> Defterin şu anki hali blokzincirdeki mühürle uyuşmuyor. Kayıtlar değiştirilmiş ya da silinmiş olabilir.</li>
+      <li><b>Sınır:</b> Sayfa, gösterilen her kaydın deftere gerçekten yazıldığını kanıtlar. Defterin size ait bir kaydı <i>gizlemediğini</i> kanıtlayamaz. Bunu, defterin tamamını indirip kontrol eden denetçi ve tanıklar sağlar. Vatandaş için doğrulanabilir dizin (AKD), gelecek çalışma.</li>
+    </ul>
+  </section>
+
+</main>
+
+<script src="vendor/ethers.umd.min.js"></script>
+<script>
+const LOG = "http://127.0.0.1:8001";
+const CITIZEN = "http://127.0.0.1:8002";
+const NETWORKS = {
+  sepolia:   { label: "Sepolia test ağı", chainId: 11155111, rpc: "https://ethereum-sepolia-rpc.publicnode.com",
+               deployment: "../contracts/deployments/sepolia.json", explorer: "https://sepolia.etherscan.io" },
+  localhost: { label: "Yerel ağ (Hardhat)", chainId: 1337, rpc: "http://127.0.0.1:8545",
+               deployment: "../contracts/deployments/localhost.json", explorer: null },
+};
+const params = new URLSearchParams(location.search);
+const NETKEY = NETWORKS[params.get("ag")] ? params.get("ag") : "sepolia";
+const NET = { ...NETWORKS[NETKEY], rpc: params.get("rpc") || NETWORKS[NETKEY].rpc };
+
+const CATEGORY = { lab: "Tahlil sonuçları", imaging: "Görüntüleme", prescription: "Reçeteler",
+                   demographics: "Kimlik ve iletişim bilgileri" };
+const PURPOSE = { treatment: "Tedavi", registration: "Hasta kaydı" };
+const LEVEL_CLASS = { "KRİTİK": "bad", "YÜKSEK": "bad", "ORTA": "warn", "DÜŞÜK": "neutral" };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const getJSON = async (url, opts) => {
+  const r = await fetch(url, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `${url} -> ${r.status}`);
+  return body;
+};
+$("netSwitch").innerHTML = "Blokzincir: " + Object.entries(NETWORKS).map(([k, n]) => k === NETKEY
+  ? `<b>${n.label}</b>` : `<a href="?ag=${k}">${n.label}</a>`).join(" · ");
+
+// ---------------------------------------------------------------------------
+// Merkle doğrulaması (RFC 9162), ledger/merkle.py ile birebir aynı
+// ---------------------------------------------------------------------------
+const hex2bytes = (h) => Uint8Array.from(h.replace(/^0x/, "").match(/../g).map((b) => parseInt(b, 16)));
+const bytes2hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+const sha256 = async (parts) => {
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const buf = new Uint8Array(total);
+  let o = 0; for (const p of parts) { buf.set(p, o); o += p.length; }
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
+};
+const leafHash = (dataStr) => sha256([Uint8Array.of(0), new TextEncoder().encode(dataStr)]);
+const nodeHash = (l, r) => sha256([Uint8Array.of(1), l, r]);
+
+async function verifyInclusion(leaf, index, size, proof, rootHex) {
+  if (!(0 <= index && index < size)) return false;
+  let fn = index, sn = size - 1, r = leaf;
+  for (const p of proof.map(hex2bytes)) {
+    if (sn === 0) return false;
+    if ((fn & 1) || fn === sn) {
+      r = await nodeHash(p, r);
+      while (!(fn & 1) && fn !== 0) { fn >>= 1; sn >>= 1; }
+    } else {
+      r = await nodeHash(r, p);
+    }
+    fn >>= 1; sn >>= 1;
+  }
+  return sn === 0 && bytes2hex(r) === rootHex.replace(/^0x/, "").toLowerCase();
+}
+
+// Defterin kontrol noktası imzası (Ed25519), ledger/signing.py'deki canonical JSON ile
+async function verifyCheckpoint(cp, publicKeyHex) {
+  const body = JSON.stringify({ root: cp.root, size: cp.size, timestamp: cp.timestamp });
+  try {
+    const key = await crypto.subtle.importKey("raw", hex2bytes(publicKeyHex), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, hex2bytes(cp.signature), new TextEncoder().encode(body));
+  } catch (e) {
+    console.warn("Ed25519 doğrulaması yapılamadı:", e);
+    return null;   // Tarayıcı desteklemiyor
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Blokzincirdeki son çapa (cüzdan gerekmez, sadece okuma)
+// ---------------------------------------------------------------------------
+async function readAnchor() {
+  try {
+    const dep = await getJSON(NET.deployment);
+    const provider = new ethers.JsonRpcProvider(NET.rpc, undefined, { staticNetwork: ethers.Network.from(NET.chainId) });
+    const c = new ethers.Contract(dep.address, dep.abi, provider);
+    const n = Number(await c.anchorCount());
+    if (n === 0) return { dep, anchor: null };
+    const a = await c.latest();
+    return { dep, anchor: { index: n - 1, size: Number(a.size), root: a.root, at: Number(a.anchoredAt) } };
+  } catch (e) {
+    console.warn("Blokzincir okunamadı:", e);
+    return { dep: null, anchor: null, error: e.message };
+  }
+}
+
+// ---------------------------------------------------------------------------
+async function show(tckn) {
+  $("loginMsg").textContent = "Kimlik doğrulanıyor...";
+  $("banner").className = "banner hidden";
+  let me;
+  try {
+    me = await getJSON(`${CITIZEN}/login`, { method: "POST", headers: { "content-type": "application/json" },
+                                            body: JSON.stringify({ tckn }) });
+  } catch (e) {
+    $("loginMsg").textContent = e.message.includes("fetch") ? "Vatandaş servisine ulaşılamadı (run_all.py açık mı?)" : e.message;
+    return;
+  }
+  $("loginMsg").textContent = "Kayıtlar alınıyor ve doğrulanıyor...";
+
+  const [mine, alerts, staff, cp, pk, chain] = await Promise.all([
+    getJSON(`${LOG}/subject/${me.subject}`), getJSON(`${CITIZEN}/alerts/${me.subject}`),
+    getJSON(`${CITIZEN}/staff`), getJSON(`${LOG}/checkpoint`),
+    getJSON(`${LOG}/public-key`).then((r) => r.public_key), readAnchor(),
+  ]);
+  const cpOk = await verifyCheckpoint(cp, pk);
+  const anchor = chain.anchor;
+
+  // Her kayıt için kanıtı al ve tarayıcıda doğrula
+  const rows = [];
+  for (const { index, data } of mine.entries) {
+    const e = JSON.parse(data);
+    const leaf = await leafHash(data);
+    let status, proofLen = 0, against = null;
+    try {
+      if (anchor && index < anchor.size) {
+        against = { kind: "chain", size: anchor.size, root: anchor.root };
+      } else {
+        against = { kind: "checkpoint", size: cp.size, root: cp.root };
+      }
+      const pr = await getJSON(`${LOG}/proof/inclusion?index=${index}&size=${against.size}`);
+      proofLen = pr.proof.length;
+      const ok = await verifyInclusion(leaf, index, against.size, pr.proof, against.root);
+      status = !ok ? "fail" : against.kind === "chain" ? "chain" : (cpOk === false ? "fail" : "signed");
+    } catch (err) {
+      status = "fail";
+    }
+    rows.push({ index, e, status, proofLen, leaf: bytes2hex(leaf), against, rules: alerts.alerts[String(index)] || [] });
+  }
+  rows.sort((a, b) => a.e.timestamp.localeCompare(b.e.timestamp));
+  render(me, rows, alerts, staff, cp, cpOk, chain);
+  $("loginMsg").textContent = "";
+}
+
+function render(me, rows, alerts, staff, cp, cpOk, chain) {
+  const anchor = chain.anchor;
+  const nFail = rows.filter((r) => r.status === "fail").length;
+  const nChain = rows.filter((r) => r.status === "chain").length;
+  const nFlag = rows.filter((r) => r.rules.length).length;
+  const people = new Set(rows.map((r) => r.e.staff_id)).size;
+
+  // Uyarı şeridi
+  const shrunk = anchor && cp.size < anchor.size;
+  if (nFail || shrunk) {
+    $("banner").className = "banner bad";
+    $("banner").innerHTML = `<b>Uyarı: Defter blokzincirdeki mühürle uyuşmuyor.</b> ` +
+      (shrunk ? `Defterde şu an ${cp.size} kayıt var, ama blokzincire ${anchor.size} kayıt mühürlenmişti: kayıt silinmiş. ` : "") +
+      `${nFail} kaydınız doğrulanamadı. Defterdeki kayıtlar değiştirilmiş ya da silinmiş olabilir; gösterilen liste eksik olabilir.`;
+  } else if (rows.length) {
+    $("banner").className = "banner ok";
+    $("banner").innerHTML = `<b>Tüm kayıtlarınız doğrulandı.</b> ` +
+      `${nChain} kayıt blokzincirdeki kökle, ${rows.length - nChain} kayıt defterin imzalı kontrol noktasıyla doğrulandı. Hesap tarayıcınızda yapıldı.`;
+  }
+
+  $("resultTitle").textContent = `2. Dosyanıza yapılan erişimler (T.C. ${me.masked})`;
+  $("summary").innerHTML = [
+    ["Toplam erişim", rows.length], ["Farklı personel", people],
+    ["Doğrulanan", `${rows.length - nFail} / ${rows.length}`],
+    ["Şüpheli işaretlenen", alerts.available ? nFlag : "denetçi çalışmadı"],
+  ].map(([k, v]) => `<div class="stat"><span class="muted">${k}</span><b>${v}</b></div>`).join("");
+
+  const link = (kind, id, text) => NET.explorer && chain.dep
+    ? `<a href="${NET.explorer}/${kind}/${id}" target="_blank" rel="noopener">${text}</a>` : text;
+  $("anchorInfo").innerHTML = anchor
+    ? `Güven çapası: ${NET.label}, sözleşme ${link("address", chain.dep.address, chain.dep.address.slice(0, 10) + "…")}, ` +
+      `çapa #${anchor.index} (${anchor.size} kayıt, kök <span class="mono">${anchor.root.slice(0, 18)}…</span>, ` +
+      `${new Date(anchor.at * 1000).toLocaleString("tr-TR")}). Defterin şu anki boyutu: ${cp.size} kayıt.` +
+      (cpOk === null ? " (Tarayıcınız Ed25519 imza doğrulamasını desteklemiyor.)" : "")
+    : `Blokzincirde henüz çapa yok${chain.error ? " ya da okunamadı" : ""}; kayıtlar sadece defterin imzalı kontrol noktasıyla doğrulanıyor.`;
+
+  if (!rows.length) {
+    $("rows").innerHTML = `<tr><td colspan="7" class="muted">Defterde dosyanıza yapılmış bir erişim kaydı yok.</td></tr>`;
+  } else {
+    $("rows").innerHTML = rows.map((r, n) => {
+      const s = staff[r.e.staff_id] || { name: "?", role: "?", hospital: r.e.hospital };
+      const outside = !/^10\./.test(r.e.source_ip);
+      const st = { chain: `<span class="pill ok">✓ Blokzincirdeki kökle</span>`,
+                   signed: `<span class="pill neutral">✓ İmzalı kontrol noktasıyla</span>`,
+                   fail: `<span class="pill bad">✗ Doğrulanamadı</span>` }[r.status];
+      const flags = r.rules.map((k) => {
+        const rule = alerts.rules[k] || { level: "?", text: k };
+        return `<span class="pill ${LEVEL_CLASS[rule.level] || "neutral"}" title="${esc(rule.text)}">${esc(rule.level)}: ${esc(rule.text.split(" (")[0])}</span>`;
+      }).join(" ");
+      return `<tr class="${r.rules.length ? "flagged" : ""}">
+        <td>${new Date(r.e.timestamp).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" })}</td>
+        <td><b>${esc(s.name)}</b><br><span class="muted">${esc(s.role)}, ${esc(s.hospital)} (${esc(r.e.staff_id)})</span></td>
+        <td>${esc(CATEGORY[r.e.category] || r.e.category)}</td>
+        <td>${esc(PURPOSE[r.e.purpose] || r.e.purpose)}</td>
+        <td class="mono">${esc(r.e.source_ip)}${outside ? `<br><span class="pill bad">hastane dışı</span>` : ""}</td>
+        <td>${st}<br><button class="small" data-n="${n}">Kanıtı göster</button></td>
+        <td>${flags || `<span class="muted">—</span>`}</td></tr>
+        <tr class="detail hidden" id="d${n}"><td colspan="7">
+          Defterdeki kayıt no <b>${r.index}</b> · yaprak özeti <span class="mono">${r.leaf}</span><br>
+          ${r.proofLen} adımlık Merkle kanıtı, ${r.against ? r.against.size : "?"} kayıtlık ağacın köküne karşı hesaplandı
+          (${r.against && r.against.kind === "chain" ? "blokzincirdeki kök" : "defterin imzalı kontrol noktası"}:
+          <span class="mono">${r.against ? r.against.root.replace(/^0x/, "") : "?"}</span>).
+        </td></tr>`;
+    }).join("");
+    document.querySelectorAll("button[data-n]").forEach((b) =>
+      b.addEventListener("click", () => $("d" + b.dataset.n).classList.toggle("hidden")));
+  }
+  $("resultCard").classList.remove("hidden");
+}
+
+$("login").addEventListener("click", () => show($("tckn").value));
+$("tckn").addEventListener("keydown", (e) => { if (e.key === "Enter") show($("tckn").value); });
+
+// Demo kişileri (sahte veri)
+getJSON(`${CITIZEN}/demo-examples`).then((list) => {
+  $("examples").innerHTML = `<span class="muted">Demo için örnek kişiler (sahte veri):</span> ` +
+    list.map((x) => `<button class="small" data-t="${x.tckn}">${esc(x.label)}</button>`).join(" ");
+  document.querySelectorAll("button[data-t]").forEach((b) => b.addEventListener("click", () => {
+    $("tckn").value = b.dataset.t; show(b.dataset.t);
+  }));
+}).catch(() => { $("examples").innerHTML = `<span class="muted">Vatandaş servisine ulaşılamadı (python run_all.py açık mı?)</span>`; });
+</script>
+</body>
+</html>

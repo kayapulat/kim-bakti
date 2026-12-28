@@ -1,5 +1,5 @@
 """
-KimBaktı - Ağ geçidini ve 3 tanığı tek komutla başlatır.
+KimBaktı - Ağ geçidini, vatandaş servisini ve 3 tanığı tek komutla başlatır.
 
 Defter sunucusu bilerek AYRI bir pencerede çalışır (saldırı denemesinde onu
 kapatıp açacağız):
@@ -17,6 +17,7 @@ import requests
 
 SERVICES = [
     ("ağ geçidi", "gateway.app:app", 8000, {}),
+    ("vatandaş", "citizen.server:app", 8002, {}),
     ("tanik-1", "witness.server:app", 8101, {"WITNESS_NAME": "tanik-1"}),
     ("tanik-2", "witness.server:app", 8102, {"WITNESS_NAME": "tanik-2"}),
     ("tanik-3", "witness.server:app", 8103, {"WITNESS_NAME": "tanik-3"}),

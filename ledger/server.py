@@ -10,6 +10,7 @@ Uç noktalar:
   POST /entries                        Kayıt ekle -> imzalı "kaydettim" fişi
   GET  /entries/{index}                Bir kaydı oku
   GET  /entries?start=&limit=          Kayıtları toplu oku (denetçi için)
+  GET  /subject/{takma_ad}             Bir kişiyle ilgili kayıtlar (vatandaş sayfası için)
   GET  /checkpoint                     İmzalı kontrol noktası (boyut + kök)
   GET  /proof/inclusion?index=&size=   Dahil etme kanıtı
   GET  /proof/consistency?old=&new=    Tutarlılık kanıtı
@@ -17,7 +18,9 @@ Uç noktalar:
 Çalıştırma:  uvicorn ledger.server:app --port 8001
 """
 
+import json
 import os
+from collections import defaultdict
 from datetime import datetime, timezone
 
 from fastapi import Body, FastAPI, HTTPException
@@ -37,6 +40,23 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 ledger = Ledger(LOG_DB)
 key = load_or_create_key(LOG_KEY)
 PUBLIC_KEY = key.verify_key.encode().hex()
+
+# Takma ad -> kayıt numaraları dizini (vatandaşın kendi kayıtlarını bulması için).
+# Takma ad, anahtar olmadan kimseyle eşleştirilemediği için bu dizin herkese açık olabilir.
+by_subject = defaultdict(list)
+
+
+def _index(i: int, data: bytes):
+    try:
+        subject = json.loads(data).get("subject")
+    except (ValueError, AttributeError):
+        return
+    if subject:
+        by_subject[subject].append(i)
+
+
+for _i in range(ledger.size):
+    _index(_i, ledger.get(_i))
 
 
 def now() -> str:
@@ -58,6 +78,7 @@ def add_entry(entry: dict = Body(...)):
     """
     data = canonical(entry)
     index = ledger.append(data)
+    _index(index, data)
     receipt = {"index": index, "leaf_hash": leaf_hash(data).hex(), "timestamp": now()}
     receipt["signature"] = sign(key, receipt)
     return receipt
@@ -69,6 +90,15 @@ def list_entries(start: int = 0, limit: int = 1000):
     end = min(ledger.size, start + min(limit, 5000))
     return {"start": start, "size": ledger.size,
             "entries": [ledger.get(i).decode("utf-8") for i in range(start, end)]}
+
+
+@app.get("/subject/{subject}")
+def by_subject_entries(subject: str):
+    """Bir takma ada ait kayıtlar. DİKKAT: Vatandaş her kaydın deftere gerçekten
+    yazıldığını kanıtla doğrular, ama defterin bir kaydı GİZLEMEDİĞİNİ bu yolla
+    kanıtlayamaz (eksiksizlik). Bunun çözümü doğrulanabilir dizinlerdir (AKD), gelecek çalışma."""
+    return {"subject": subject, "size": ledger.size,
+            "entries": [{"index": i, "data": ledger.get(i).decode("utf-8")} for i in by_subject.get(subject, [])]}
 
 
 @app.get("/entries/{index}")
